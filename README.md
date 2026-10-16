@@ -19,6 +19,11 @@ Quick start
 
    cargo build --release
 
+
+4. Test
+
+cargo run -- path
+
 Installing the .desktop file locally
 
 - Copy the provided desktop file to your local applications folder:
