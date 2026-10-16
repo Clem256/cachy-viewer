@@ -8,4 +8,4 @@ license = "MIT"
 repository = "https://github.com/Clem256/cachy-viewer"
 
 [dependencies]
-# Add runtime dependencies when you start coding, for example raylib-rs or image crates.
+raylib = "5.0"
