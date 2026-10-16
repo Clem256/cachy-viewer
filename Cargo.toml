@@ -1,0 +1,11 @@
+[package]
+name = "cachy-viewer"
+version = "0.1.0"
+edition = "2021"
+authors = ["Clem256"]
+description = "Ultra-light image viewer skeleton for Linux (CachyOS). Minimal Cargo manifest."
+license = "MIT"
+repository = "https://github.com/Clem256/cachy-viewer"
+
+[dependencies]
+# Add runtime dependencies when you start coding, for example raylib-rs or image crates.

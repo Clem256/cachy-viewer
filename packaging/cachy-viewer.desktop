@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cachy Viewer
+Comment=Ultra-light image viewer (minimal prototype)
+Exec=/usr/bin/cachy-viewer %f
+Icon=cachy-viewer
+Terminal=false
+Categories=Graphics;
+MimeType=image/png;image/jpeg;image/gif;image/bmp;image/webp;image/x-icon;
+StartupNotify=false
