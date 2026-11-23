@@ -1,39 +1,61 @@
 # cachy-viewer
 
-Ultra-light image viewer skeleton for CachyOS / Linux. Minimal repository to start implementing a tiny native image viewer in Rust (no real code yet).
+Visionneuse d'images **ultra-légère** pour Linux (CachyOS), dans l'esprit de qView, écrite en Rust.
 
-Features (planned)
-- Minimal, black window focused on the image
-- Native Rust binary (Raylib for rendering)
-- .desktop integration with %f and common image MIME types
+- Ouvre une image ; **← / →** passent à l'image précédente / suivante du même dossier
+- Double-clic sur une image dans le gestionnaire de fichiers → elle s'ouvre dedans (voir *Installation*)
+- ~3,5 Mo de binaire, ~40 Mo de RAM, **aucun GPU utilisé** (rendu logiciel) : tes modèles IA gardent toute la VRAM
+- X11 et Wayland
 
-Quick start
+## Utilisation
 
-1. Clone the repo:
+```
+cachy-viewer image.jpg      # ouvre l'image, navigue dans son dossier
+cachy-viewer ~/Images       # ouvre la 1re image du dossier
+```
 
-   git clone https://github.com/Clem256/cachy-viewer.git
+Tu peux aussi glisser-déposer un fichier sur la fenêtre.
 
-2. Add your Rust source (e.g. `src/main.rs`) and implement the viewer. A minimal Cargo manifest is included.
+| Action | Touche / souris |
+|---|---|
+| Image suivante / précédente | `→` `←` (aussi `Espace`/`Retour arrière`, `PgDn`/`PgUp`, boutons latéraux de la souris) |
+| Première / dernière image | `Début` / `Fin` |
+| Zoom | molette (autour du curseur), `+` / `-`, `↑` / `↓` |
+| Taille réelle (100 %) / ajuster à la fenêtre | `1` / `0` |
+| Déplacer l'image zoomée | clic gauche maintenu + glisser |
+| Plein écran | `F`, `F11`, `Entrée` ou double-clic |
+| Quitter | `Échap` (sort d'abord du plein écran) ou `Q` |
 
-3. Build (once you add source):
+Formats : PNG, JPEG (rotation EXIF appliquée), GIF (1re image), BMP, WebP, ICO, TIFF.
+Le tri est « naturel » (`img2` avant `img10`) et la navigation boucle. Le dossier est relu quand la fenêtre reprend le focus.
 
-   cargo build --release
+## Installation
 
+```
+./install.sh
+```
 
-4. Test
+Compile en release, copie le binaire dans `~/.local/bin`, installe le `.desktop` et déclare cachy-viewer
+visionneuse par défaut des types d'images (`xdg-mime`). C'est ce qui fait que le **double-clic** sur une image l'ouvre.
+(`~/.local/bin` doit être dans le `PATH`.)
 
-cargo run -- path
+À la main : `cargo build --release`, puis copier `packaging/cachy-viewer.desktop` dans `~/.local/share/applications/`.
 
-Installing the .desktop file locally
+## Choix techniques (pour rester léger)
 
-- Copy the provided desktop file to your local applications folder:
+- `winit` (fenêtre) + `softbuffer` (affichage CPU) : pas d'OpenGL/Vulkan, pas de lib C à lier
+- `image` avec uniquement les décodeurs utiles, tous en Rust pur
+- décodage dans un thread à part ; seules l'image courante et ses deux voisines sont gardées en mémoire
+  (une voisine > 25 Mo sur disque n'est pas préchargée)
+- réduction par mipmaps + interpolation bilinéaire (qualité correcte au dézoom, ~zéro CPU au repos)
 
-  cp packaging/cachy-viewer.desktop ~/.local/share/applications/
+## Développement
 
-- Update the desktop database (optional, may require desktop-file-utils):
+```
+cargo test
+cargo run --release -- chemin/vers/image.png
+```
 
-  update-desktop-database ~/.local/share/applications
+## Licence
 
-License
-
-This project is released under the MIT license. See LICENSE for details.
+MIT, voir `LICENSE`.

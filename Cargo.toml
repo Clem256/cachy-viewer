@@ -3,9 +3,21 @@ name = "cachy-viewer"
 version = "0.1.0"
 edition = "2021"
 authors = ["Clem256"]
-description = "Ultra-light image viewer skeleton for Linux (CachyOS). Minimal Cargo manifest."
+description = "Visionneuse d'images ultra-légère pour Linux (CachyOS), façon qView : flèches gauche/droite pour naviguer dans le dossier."
 license = "MIT"
 repository = "https://github.com/Clem256/cachy-viewer"
 
 [dependencies]
-raylib = "5.0"
+# Fenêtre + événements (X11 et Wayland)
+winit = "0.30"
+# Affichage logiciel (CPU) : pas de GPU / OpenGL / Vulkan => RAM et VRAM libres pour tes modèles IA
+softbuffer = "0.4"
+# Décodeurs purs Rust, uniquement les formats utiles (pas de rayon, pas d'encodeurs inutiles)
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "ico", "tiff"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
