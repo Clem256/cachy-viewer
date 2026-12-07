@@ -1,7 +1,5 @@
 use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
 
-// color
-
 const PANEL_BG: u32 = 0x1E2126;
 const TEXT: u32 = 0xE9EBEE;
 const TEXT_MUTED: u32 = 0x8D939C;
@@ -11,7 +9,6 @@ const SWITCH_OFF: u32 = 0x585E68;
 const FIELD_BG: u32 = 0x2C3037;
 const WHITE: u32 = 0xFFFFFF;
 const BLACK: u32 = 0x000000;
-
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -128,8 +125,6 @@ impl<'a> Canvas<'a> {
     }
 }
 
-// text
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Weight {
     Regular,
@@ -143,7 +138,7 @@ pub struct Ui {
 
 impl Ui {
     pub fn new() -> Ui {
-        let load = |bytes: &'static [u8]| FontRef::try_from_slice(bytes).expect("police embarquée invalide");
+        let load = |bytes: &'static [u8]| FontRef::try_from_slice(bytes).expect("invalid embedded font");
         Ui {
             regular: load(include_bytes!("../assets/Inter-Regular-subset.otf")),
             semibold: load(include_bytes!("../assets/Inter-SemiBold-subset.otf")),
@@ -232,8 +227,6 @@ pub fn wrap_text(ui: &Ui, text: &str, size: f32, weight: Weight, max_width: f32)
     lines.push(current);
     lines
 }
-
-// menu
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowKind {
@@ -427,7 +420,7 @@ pub fn draw_panel(ui: &Ui, canvas: &mut Canvas, lines: &[String], s: f32) {
     if fitting < shown.len() && fitting > 0 {
         shown.truncate(fitting);
         let last = shown.last_mut().unwrap();
-        *last = Styled { text: "… (M : copier tout le texte)".to_string(), size: 12.5 * s, weight: Weight::Regular, color: TEXT_MUTED };
+        *last = Styled { text: "… (M: copy all text)".to_string(), size: 12.5 * s, weight: Weight::Regular, color: TEXT_MUTED };
     }
 
     let widest = shown.iter().map(|l| ui.text_width(&l.text, l.size, l.weight)).fold(0.0f32, f32::max);
@@ -452,19 +445,19 @@ mod tests {
 
     fn sample_rows() -> Vec<Row> {
         vec![
-            Row { label: "Image aléatoire".into(), hint: "".into(), kind: RowKind::Action, separator_above: false },
-            Row { label: "Diaporama".into(), hint: "S".into(), kind: RowKind::Switch(true), separator_above: true },
-            Row { label: "Délai".into(), hint: "".into(), kind: RowKind::Field { text: "5".into(), editing: false }, separator_above: false },
+            Row { label: "Random image".into(), hint: "".into(), kind: RowKind::Action, separator_above: false },
+            Row { label: "Slideshow".into(), hint: "S".into(), kind: RowKind::Switch(true), separator_above: true },
+            Row { label: "Interval".into(), hint: "".into(), kind: RowKind::Field { text: "5".into(), editing: false }, separator_above: false },
         ]
     }
 
     #[test]
     fn text_width_grows_with_text_and_size() {
         let ui = Ui::new();
-        let short = ui.text_width("Salut", 14.0, Weight::Regular);
+        let short = ui.text_width("Hello", 14.0, Weight::Regular);
         assert!(short > 10.0);
-        assert!(ui.text_width("Salut tout le monde", 14.0, Weight::Regular) > short);
-        assert!(ui.text_width("Salut", 28.0, Weight::Regular) > short * 1.9);
+        assert!(ui.text_width("Hello everyone", 14.0, Weight::Regular) > short);
+        assert!(ui.text_width("Hello", 28.0, Weight::Regular) > short * 1.9);
     }
 
     #[test]
@@ -477,11 +470,11 @@ mod tests {
     #[test]
     fn wrap_respects_width() {
         let ui = Ui::new();
-        let text = "un très long prompt avec beaucoup de mots pour forcer le retour à la ligne automatique";
+        let text = "a very long prompt with lots of words to force automatic line wrapping";
         let lines = wrap_text(&ui, text, 14.0, Weight::Regular, 150.0);
         assert!(lines.len() > 2);
         for l in &lines {
-            assert!(ui.text_width(l, 14.0, Weight::Regular) <= 150.0, "trop large : {l}");
+            assert!(ui.text_width(l, 14.0, Weight::Regular) <= 150.0, "too wide: {l}");
         }
         assert_eq!(lines.join(" "), text);
         let long = wrap_text(&ui, &"x".repeat(100), 14.0, Weight::Regular, 100.0);
@@ -522,23 +515,23 @@ mod tests {
     fn draw_menu_paints_hover_and_switch() {
         let ui = Ui::new();
         let mut rows = sample_rows();
-        rows[2].kind = RowKind::Field { text: "1,5".into(), editing: true };
+        rows[2].kind = RowKind::Field { text: "1.5".into(), editing: true };
         let (w, h) = (400, 300);
         let mut buf = vec![0x00101010u32; w * h];
         let layout = menu_layout(&ui, (w, h), (20.0, 20.0), &rows, 1.0);
         draw_menu(&ui, &mut Canvas::new(&mut buf, w, h), &layout, &rows, Some(0), 1.0);
         let count = |c: u32| buf.iter().filter(|&&p| p == c).count();
         let menu_bg = mix(0x00101010, PANEL_BG, 0.97);
-        assert!(buf.iter().any(|&p| p == mix(menu_bg, ACCENT, 0.95)), "ligne survolée absente");
-        assert!(count(SWITCH_ON) > 50, "interrupteur absent");
-        assert!(count(FIELD_BG) > 100, "champ absent");
-        assert!(buf.iter().any(|&p| p == ACCENT), "contour de saisie absent");
+        assert!(buf.iter().any(|&p| p == mix(menu_bg, ACCENT, 0.95)), "missing hovered row");
+        assert!(count(SWITCH_ON) > 50, "missing switch");
+        assert!(count(FIELD_BG) > 100, "missing field");
+        assert!(buf.iter().any(|&p| p == ACCENT), "missing input focus outline");
     }
 
     #[test]
     fn panel_draws_and_survives_tiny_windows() {
         let ui = Ui::new();
-        let lines: Vec<String> = ["photo.png", "1/3 - 800x500 - 120 Ko", "/home/x", "", "parameters : a cat\u{1F600} 日本"]
+        let lines: Vec<String> = ["photo.png", "1/3 - 800x500 - 120 KB", "/home/x", "", "parameters : a cat\u{1F600} 日本"]
             .iter()
             .map(|s| s.to_string())
             .collect();
