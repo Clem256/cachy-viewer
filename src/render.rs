@@ -1,4 +1,4 @@
-//! Vue (zoom / décalage) et rendu logiciel dans un tampon 0x00RRGGBB.
+//! Viewport state (zoom / pan) and software rendering into a 0x00RRGGBB buffer.
 
 use crate::loader::{Image, Level};
 
@@ -7,13 +7,13 @@ pub const BG_U32: u32 = ((BG[0] as u32) << 16) | ((BG[1] as u32) << 8) | BG[2] a
 pub const MIN_ZOOM: f32 = 0.01;
 pub const MAX_ZOOM: f32 = 64.0;
 
-/// `zoom` = pixels écran par pixel image ; (`ox`, `oy`) = position écran du coin haut-gauche de l'image.
+/// `zoom` = screen pixels per image pixel; (`ox`, `oy`) = screen position of the image's top-left corner.
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     pub zoom: f32,
     pub ox: f32,
     pub oy: f32,
-    /// true = « ajusté à la fenêtre » (se recalcule au redimensionnement)
+    /// `true` = fit to window (recalculated on resize).
     pub fit: bool,
 }
 
@@ -23,7 +23,7 @@ impl Default for View {
     }
 }
 
-/// Zoom d'ajustement : l'image tient dans la fenêtre, sans jamais être agrandie au-delà de 100 %.
+/// Fit zoom: scales the image down to fit inside the window without ever upscaling past 100%.
 pub fn fit_zoom(iw: usize, ih: usize, ww: usize, wh: usize) -> f32 {
     if iw == 0 || ih == 0 || ww == 0 || wh == 0 {
         return 1.0;
@@ -38,7 +38,7 @@ impl View {
         self.clamp(iw, ih, ww, wh);
     }
 
-    /// Centre l'image si elle est plus petite que la fenêtre, sinon empêche de sortir des bords.
+    /// Centers the image if smaller than the window, or clamps panning to window edges.
     pub fn clamp(&mut self, iw: usize, ih: usize, ww: usize, wh: usize) {
         let (sw, sh) = (iw as f32 * self.zoom, ih as f32 * self.zoom);
         let (ww, wh) = (ww as f32, wh as f32);
@@ -46,7 +46,7 @@ impl View {
         self.oy = if sh <= wh { (wh - sh) / 2.0 } else { self.oy.clamp(wh - sh, 0.0) };
     }
 
-    /// Zoom multiplicatif autour du point écran (cx, cy). Revient en mode « ajusté » en dessous du zoom d'ajustement.
+    /// Multiplicative zoom around screen point `(cx, cy)`. Reverts to fit mode below `fit_zoom`.
     pub fn zoom_at(&mut self, factor: f32, cx: f32, cy: f32, iw: usize, ih: usize, ww: usize, wh: usize) {
         let fz = fit_zoom(iw, ih, ww, wh);
         let new = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
@@ -62,7 +62,7 @@ impl View {
         self.clamp(iw, ih, ww, wh);
     }
 
-    /// Zoom absolu (ex. 1.0 = 100 %), centré sur (cx, cy).
+    /// Absolute zoom (e.g., `1.0` = 100%) centered on `(cx, cy)`.
     pub fn set_zoom_at(&mut self, zoom: f32, cx: f32, cy: f32, iw: usize, ih: usize, ww: usize, wh: usize) {
         let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         let (sx, sy) = ((cx - self.ox) / self.zoom, (cy - self.oy) / self.zoom);
@@ -80,7 +80,7 @@ impl View {
     }
 }
 
-/// Pour une coordonnée écran, renvoie (i0, i1, poids 0..=256 de i1) dans un niveau de `n` pixels.
+/// Maps a screen coordinate to `(i0, i1, weight 0..=256 of i1)` within a mip level of size `n`.
 #[inline]
 fn axis(p: usize, o: f32, s: f32, n: usize, nearest: bool) -> (usize, usize, u32) {
     let u = (p as f32 + 0.5 - o) / s;
@@ -95,13 +95,13 @@ fn axis(p: usize, o: f32, s: f32, n: usize, nearest: bool) -> (usize, usize, u32
     }
 }
 
-/// Dessine `img` selon `view` dans `out` (ww x wh, pixels 0x00RRGGBB).
+/// Renders `img` according to `view` into `out` (`ww` x `wh`, 0x00RRGGBB pixels).
 pub fn render(img: &Image, view: &View, out: &mut [u32], ww: usize, wh: usize) {
     out.fill(BG_U32);
     if ww == 0 || wh == 0 {
         return;
     }
-    // Niveau de mipmap : on réduit par 2 tant que l'échelle restante est <= 0.5
+    // Mipmap level: halve resolution while remaining scale <= 0.5
     let mut want = 0usize;
     let mut s = view.zoom;
     while s <= 0.5 && want < 16 {
@@ -113,7 +113,6 @@ pub fn render(img: &Image, view: &View, out: &mut [u32], ww: usize, wh: usize) {
     let nearest = k == 0 && view.zoom > 2.0;
 
     img.with_level(k, |lv| {
-        // Rectangle écran couvert par l'image
         let (iw, ih) = (img.width() as f32 * view.zoom, img.height() as f32 * view.zoom);
         let x0 = ((view.ox - 0.5).ceil().max(0.0)) as usize;
         let y0 = ((view.oy - 0.5).ceil().max(0.0)) as usize;
@@ -193,7 +192,6 @@ mod tests {
         assert_eq!(out[0], BG_U32);
         assert_eq!(out[3 * 8 + 3], 0x00FF0000);
         assert_eq!(out[7 * 8 + 7], BG_U32);
-        // exactement 4x4 pixels rouges
         assert_eq!(out.iter().filter(|&&p| p == 0x00FF0000).count(), 16);
     }
 
@@ -222,12 +220,12 @@ mod tests {
     fn zoom_keeps_point_under_cursor() {
         let (iw, ih, ww, wh) = (400, 300, 200, 150);
         let mut v = View::default();
-        v.fit_to(iw, ih, ww, wh); // zoom 0.5
-        v.zoom_at(4.0, 100.0, 75.0, iw, ih, ww, wh); // -> 2.0
+        v.fit_to(iw, ih, ww, wh);
+        v.zoom_at(4.0, 100.0, 75.0, iw, ih, ww, wh);
         let src_x = (100.0 - v.ox) / v.zoom;
         assert!((src_x - 200.0).abs() < 0.01, "{src_x}");
         assert!(!v.fit);
-        // dézoomer en dessous de l'ajustement revient à fit
+        // Zooming out below fit_zoom reverts to fit mode
         v.zoom_at(0.1, 100.0, 75.0, iw, ih, ww, wh);
         assert!(v.fit);
     }
