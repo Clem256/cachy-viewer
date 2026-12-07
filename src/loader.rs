@@ -1,4 +1,4 @@
-//! Décodage des images dans un thread séparé (l'UI ne bloque jamais).
+//! Background image decoding thread so the UI never blocks.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -8,7 +8,7 @@ use std::thread;
 
 use image::{DynamicImage, ImageDecoder, ImageReader};
 
-/// Un niveau de pixels RGBA8 (non prémultiplié).
+/// Single level of unpremultiplied RGBA8 pixels.
 pub struct Level {
     pub w: usize,
     pub h: usize,
@@ -16,7 +16,7 @@ pub struct Level {
 }
 
 impl Level {
-    /// Réduction par 2 (filtre boîte 2x2).
+    /// Downscales by 2x using a 2x2 box filter.
     fn halved(&self) -> Level {
         let nw = (self.w + 1) / 2;
         let nh = (self.h + 1) / 2;
@@ -41,7 +41,7 @@ impl Level {
     }
 }
 
-/// Image décodée + niveaux réduits (mipmaps) construits à la demande.
+/// Decoded image with lazily generated mipmap levels.
 pub struct Image {
     pub base: Level,
     mips: RefCell<Vec<Level>>,
@@ -56,11 +56,12 @@ impl Image {
     pub fn width(&self) -> usize {
         self.base.w
     }
+
     pub fn height(&self) -> usize {
         self.base.h
     }
 
-    /// Construit les niveaux jusqu'à `k` (ou le dernier possible) et renvoie le niveau réellement atteint.
+    /// Generates mip levels up to `k` (or 1x1) and returns the highest level reached.
     pub fn ensure_level(&self, k: usize) -> usize {
         let mut mips = self.mips.borrow_mut();
         while mips.len() < k {
@@ -74,7 +75,7 @@ impl Image {
         mips.len().min(k)
     }
 
-    /// Exécute `f` sur le niveau `k` (0 = taille réelle). `k` doit avoir été validé par `ensure_level`.
+    /// Runs `f` on mip level `k` (`0` = full resolution). `k` must first be validated via `ensure_level`.
     pub fn with_level<R>(&self, k: usize, f: impl FnOnce(&Level) -> R) -> R {
         if k == 0 {
             f(&self.base)
@@ -93,12 +94,12 @@ pub fn decode(path: &Path) -> Result<Image, String> {
     let orientation = decoder.orientation().ok();
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     if let Some(o) = orientation {
-        img.apply_orientation(o); // rotation EXIF
+        img.apply_orientation(o);
     }
     let rgba = img.into_rgba8();
     let (w, h) = (rgba.width() as usize, rgba.height() as usize);
     if w == 0 || h == 0 {
-        return Err("image vide".into());
+        return Err("empty image".into());
     }
     Ok(Image::from_rgba(w, h, rgba.into_raw()))
 }
@@ -106,8 +107,8 @@ pub fn decode(path: &Path) -> Result<Image, String> {
 type Callback = Box<dyn Fn(PathBuf, Result<Image, String>) + Send>;
 type Queue = Arc<(Mutex<VecDeque<PathBuf>>, Condvar)>;
 
-/// Thread de décodage avec file d'attente : `request` remplace toute la file
-/// (la première image est la plus urgente, les suivantes sont du préchargement).
+/// Worker thread with a replaceable queue: `request` overwrites pending items
+/// (first path is high priority; subsequent paths are prefetched).
 pub struct Loader {
     queue: Queue,
 }
@@ -130,7 +131,7 @@ impl Loader {
                 let res = decode(&path);
                 on_done(path, res);
             })
-            .expect("thread de décodage");
+            .expect("failed to spawn decoder thread");
         Loader { queue }
     }
 
@@ -147,9 +148,8 @@ mod tests {
 
     #[test]
     fn mips_average() {
-        // damier noir/blanc 2x2 -> 1 pixel gris
         let px = vec![
-            0, 0, 0, 255, 255, 255, 255, 255, //
+            0, 0, 0, 255, 255, 255, 255, 255,
             255, 255, 255, 255, 0, 0, 0, 255,
         ];
         let img = Image::from_rgba(2, 2, px);
@@ -165,7 +165,6 @@ mod tests {
         let img = Image::from_rgba(3, 5, vec![200; 3 * 5 * 4]);
         assert_eq!(img.ensure_level(2), 2);
         img.with_level(2, |l| assert_eq!((l.w, l.h), (1, 2)));
-        // ne descend pas en dessous de 1x1
         assert!(img.ensure_level(20) < 20);
     }
 }
