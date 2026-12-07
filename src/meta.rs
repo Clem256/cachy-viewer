@@ -42,19 +42,19 @@ pub fn describe(pairs: &[(String, String)]) -> Vec<String> {
             continue;
         }
         if key == "workflow" {
-            lines.push(format!("workflow ComfyUI : {} Ko (non affiché)", v.len() / 1024 + 1));
+            lines.push(format!("ComfyUI workflow: {} KB (hidden)", v.len() / 1024 + 1));
         } else if key == "prompt" && v.starts_with('{') {
             let found = comfy_summary(v);
             if found.is_empty() {
-                lines.push(format!("{key} : (JSON ComfyUI, rien d'extractible)"));
+                lines.push(format!("{key}: (ComfyUI JSON, nothing extractable)"));
             } else {
-                lines.push("ComfyUI :".to_string());
+                lines.push("ComfyUI:".to_string());
                 lines.extend(found);
             }
         } else {
             let mut it = v.lines();
             if let Some(first) = it.next() {
-                lines.push(format!("{key} : {first}"));
+                lines.push(format!("{key}: {first}"));
             }
             lines.extend(it.map(|l| l.to_string()));
         }
@@ -78,7 +78,7 @@ pub fn comfy_summary(json: &str) -> Vec<String> {
         }
         let (s, end) = parse_string(b, i);
         i = end;
-   
+
         let mut j = i;
         while j < b.len() && b[j].is_ascii_whitespace() {
             j += 1;
@@ -98,7 +98,7 @@ pub fn comfy_summary(json: &str) -> Vec<String> {
             let (v, end) = parse_string(b, j);
             i = end;
             if interesting && !v.trim().is_empty() {
-                push_unique(&mut out, format!("  {s} : {v}"));
+                push_unique(&mut out, format!("  {s}: {v}"));
             }
         } else if b[j] == b'-' || b[j].is_ascii_digit() {
             let mut k = j;
@@ -106,11 +106,11 @@ pub fn comfy_summary(json: &str) -> Vec<String> {
                 k += 1;
             }
             if interesting {
-                push_unique(&mut out, format!("  {s} : {}", &json[j..k]));
+                push_unique(&mut out, format!("  {s}: {}", &json[j..k]));
             }
             i = k;
         } else {
-            i = j; 
+            i = j;
         }
     }
     out
@@ -167,10 +167,10 @@ mod tests {
             "4":{"inputs":{"ckpt_name":"sdxl_base.safetensors"},"class_type":"CheckpointLoaderSimple"},
             "6":{"inputs":{"text":"a \"red\" fox\nin snow café","clip":["4",1]},"class_type":"CLIPTextEncode"}}"#;
         let l = comfy_summary(json);
-        assert!(l.contains(&"  seed : 123456".to_string()), "{l:?}");
-        assert!(l.contains(&"  cfg : 7.5".to_string()));
-        assert!(l.contains(&"  ckpt_name : sdxl_base.safetensors".to_string()));
-        assert!(l.contains(&"  text : a \"red\" fox\nin snow café".to_string()), "{l:?}");
+        assert!(l.contains(&"  seed: 123456".to_string()), "{l:?}");
+        assert!(l.contains(&"  cfg: 7.5".to_string()));
+        assert!(l.contains(&"  ckpt_name: sdxl_base.safetensors".to_string()));
+        assert!(l.contains(&"  text: a \"red\" fox\nin snow café".to_string()), "{l:?}");
         assert!(!l.iter().any(|x| x.contains("positive")));
     }
 
@@ -178,7 +178,7 @@ mod tests {
     fn describe_a1111_text() {
         let p = vec![("parameters".to_string(), "a cat\nNegative prompt: blurry\nSteps: 20, Seed: 42".to_string())];
         let d = describe(&p);
-        assert_eq!(d[0], "parameters : a cat");
+        assert_eq!(d[0], "parameters: a cat");
         assert_eq!(d[2], "Steps: 20, Seed: 42");
     }
 
