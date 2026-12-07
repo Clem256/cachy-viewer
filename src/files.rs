@@ -1,4 +1,4 @@
-//! Liste des images d'un dossier, triées en « ordre naturel » (img2 < img10).
+//! Lists images in a directory, sorted in natural order (img2 < img10).
 
 use std::cmp::Ordering;
 use std::fs;
@@ -15,7 +15,6 @@ pub fn is_supported(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Toutes les images du dossier `dir`, triées naturellement.
 pub fn list_images(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = match fs::read_dir(dir) {
         Ok(rd) => rd
@@ -50,7 +49,7 @@ fn take_digits<I: Iterator<Item = char>>(it: &mut std::iter::Peekable<I>) -> Str
     s
 }
 
-/// Comparaison insensible à la casse, les suites de chiffres sont comparées numériquement.
+/// Case-insensitive comparison where digit sequences are compared numerically.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (a, b) = (a.to_lowercase(), b.to_lowercase());
     let mut ai = a.chars().peekable();
