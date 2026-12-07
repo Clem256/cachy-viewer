@@ -6,9 +6,7 @@ use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder};
 
 pub enum Job {
     Text(String),
-    /// Fichier PNG copié tel quel
     PngFile(PathBuf),
-    /// Pixels RGBA8 à encoder en PNG avant copie
     Rgba { w: u32, h: u32, px: Vec<u8> },
 }
 
@@ -37,15 +35,15 @@ fn run(tool: &str, args: &[&str], data: &[u8]) -> std::io::Result<()> {
         .stderr(Stdio::null())
         .spawn()?;
     child.stdin.take().expect("stdin").write_all(data)?;
-    let st = child.wait()?; // wl-copy / xclip repartent en tâche de fond pour servir le presse-papier
+    // wl-copy and xclip fork into the background to keep serving the clipboard
+    let st = child.wait()?;
     if st.success() {
         Ok(())
     } else {
-        Err(std::io::Error::new(ErrorKind::Other, format!("{tool} a échoué")))
+        Err(std::io::Error::new(ErrorKind::Other, format!("{tool} failed")))
     }
 }
 
-/// Exécute le travail (à appeler depuis un thread) ; renvoie le message à afficher.
 pub fn perform(job: Job) -> Result<(), String> {
     let (text, data) = match job {
         Job::Text(s) => (true, s.into_bytes()),
@@ -66,5 +64,5 @@ pub fn perform(job: Job) -> Result<(), String> {
             Err(e) => return Err(e.to_string()),
         }
     }
-    Err(format!("{} introuvable : sudo pacman -S wl-clipboard xclip", missing.join(" / ")))
+    Err(format!("{} not found: sudo pacman -S wl-clipboard xclip", missing.join(" / ")))
 }
