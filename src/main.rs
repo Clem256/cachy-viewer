@@ -1,7 +1,7 @@
-//! cachy-viewer : visionneuse d'images ultra-légère (équivalent qView) pour Linux.
+//! cachy-viewer: ultra-lightweight image viewer (qView-inspired) for Linux.
 //!
-//! - `cachy-viewer image.jpg` ouvre l'image ; ← / → parcourent les images du même dossier
-//! - rendu CPU (softbuffer), décodage dans un thread, préchargement des voisines seulement
+//! - `cachy-viewer image.jpg` opens an image; ← / → browse images in the same directory
+//! - CPU rendering (softbuffer), background decoding thread, preloading only immediate neighbors
 
 mod clip;
 mod files;
@@ -28,14 +28,14 @@ use clip::Job;
 use loader::{Image, Loader};
 use render::{View, BG_U32};
 
-/// Au-delà de cette taille de fichier, on ne précharge pas les voisines (économie de RAM).
+/// Skip preloading neighbor files larger than this threshold to save RAM.
 const PRELOAD_MAX_BYTES: u64 = 25 * 1024 * 1024;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
-/// Curseur masqué après ce délai sans mouvement, en plein écran.
+/// Hide cursor after this idle duration in fullscreen mode.
 const HIDE_CURSOR_AFTER: Duration = Duration::from_secs(2);
 const STATUS_TTL: Duration = Duration::from_secs(3);
 
-/// Délais proposés (secondes) quand on change l'intervalle du diaporama avec Ctrl+←/→.
+/// Preset intervals (seconds) when stepping slideshow delay with Ctrl+←/→.
 const STEPS: [f32; 9] = [1.0, 2.0, 3.0, 5.0, 10.0, 15.0, 30.0, 60.0, 300.0];
 
 enum UserEvent {
@@ -43,7 +43,6 @@ enum UserEvent {
     Status(String),
 }
 
-/// Entrées du menu contextuel (clic droit).
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum MenuAction {
     RandomNow,
@@ -56,7 +55,6 @@ enum MenuAction {
     Quit,
 }
 
-/// Options de la ligne de commande.
 struct Options {
     slideshow: bool,
     interval: f32,
@@ -86,21 +84,19 @@ struct App {
     dragging: bool,
     last_click: Option<(Instant, (f32, f32))>,
 
-    // interface dessinée à la main : polices, menu contextuel
     ui: overlay::Ui,
-    menu: Option<(f32, f32)>,      // position d'ouverture (None = menu fermé)
-    menu_hover: Option<usize>,     // ligne survolée
-    delay_edit: Option<String>,    // saisie du délai en cours (None = pas de saisie)
-    delay_fresh: bool,             // vrai tant qu'on n'a rien tapé : la 1re touche remplace l'ancienne valeur
+    menu: Option<(f32, f32)>,
+    menu_hover: Option<usize>,
+    delay_edit: Option<String>,
+    /// True until the first keystroke replaces the pre-filled delay value.
+    delay_fresh: bool,
 
-    // panneau d'info, messages, curseur
     info: bool,
     info_lines: Vec<String>,
     status: Option<(String, Instant)>,
     cursor_hidden: bool,
     last_move: Instant,
 
-    // diaporama
     ctrl: bool,
     shift: bool,
     slideshow: bool,
@@ -155,7 +151,7 @@ impl App {
         app
     }
 
-    /// Construit la liste du dossier pour `path` (fichier ou dossier). Faux si rien d'affichable.
+    /// Populates the directory image list for `path` (file or folder). Returns `false` if empty.
     fn set_target(&mut self, path: &Path) -> bool {
         let (dir, current) = if path.is_dir() {
             (path.to_path_buf(), None)
@@ -165,7 +161,8 @@ impl App {
         let mut list = files::list_images(&dir);
         if let Some(c) = &current {
             if !list.contains(c) {
-                list.push(c.clone()); // fichier à extension inhabituelle : on tente quand même
+                // Attempt to open explicitly passed files even with unusual extensions
+                list.push(c.clone());
                 files::sort_paths(&mut list);
             }
         }
@@ -180,7 +177,7 @@ impl App {
     }
 
     fn rand(&mut self) -> usize {
-        // xorshift64 : largement suffisant pour mélanger un diaporama
+        // xorshift64 PRNG for slideshow shuffle
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 7;
         self.rng ^= self.rng << 17;
@@ -214,7 +211,6 @@ impl App {
         self.update_title();
     }
 
-    /// Image suivante du diaporama : aléatoire sans répétition tant que tout n'a pas été vu, sinon la suivante.
     fn advance_slideshow(&mut self) {
         if self.random {
             self.go_random();
@@ -223,7 +219,7 @@ impl App {
         }
     }
 
-    /// Saute à une image au hasard, pas encore vue dans la série en cours.
+    /// Jumps to an unseen random image in the current cycle.
     fn go_random(&mut self) {
         let n = self.files.len();
         if n <= 1 {
@@ -267,7 +263,6 @@ impl App {
         }
     }
 
-    /// Affiche l'image courante (cache) ou lance son chargement ; met à jour le préchargement.
     fn show_current(&mut self) {
         if self.seen.len() == self.files.len() {
             self.seen[self.idx] = true;
@@ -284,7 +279,7 @@ impl App {
         self.schedule();
     }
 
-    /// Courante + voisine dans le sens de déplacement + voisine opposée ; le reste est libéré.
+    /// Keeps only the current image and its immediate neighbors in cache, and queues decoding.
     fn schedule(&mut self) {
         let n = self.files.len();
         let step = if self.forward { 1 } else { n - 1 };
@@ -340,7 +335,8 @@ impl App {
     }
 
     fn set_image(&mut self, img: Rc<Image>) {
-        self.reset_timer(); // l'intervalle compte à partir de l'affichage réel de l'image
+        // Count slideshow interval from the moment the image is actually displayed
+        self.reset_timer();
         self.error = None;
         self.shown = Some(img.clone());
         if !self.sized {
@@ -371,7 +367,7 @@ impl App {
         }
     }
 
-    /// Relit le dossier (nouveaux fichiers / fichiers supprimés) sans changer d'image si possible.
+    /// Re-scans the directory for added/removed files while preserving the current image if possible.
     fn refresh_list(&mut self) {
         if self.files.is_empty() {
             return;
@@ -418,12 +414,12 @@ impl App {
         let name = self.current().file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let mut pos = format!("{}/{}", self.idx + 1, self.files.len());
         if self.slideshow {
-            pos += &format!(" ▶ {} s{}", seconds_to_text(self.interval), if self.random { " aléatoire" } else { "" });
+            pos += &format!(" ▶ {} s{}", seconds_to_text(self.interval), if self.random { " random" } else { "" });
         } else if self.random {
-            pos += " (aléatoire)";
+            pos += " (random)";
         }
         let title = if let Some(e) = &self.error {
-            format!("{name} — {pos} — erreur : {e}")
+            format!("{name} — {pos} — error: {e}")
         } else if let Some(img) = &self.shown {
             let pct = (self.view.zoom * 100.0).round();
             let load = if self.loading { " …" } else { "" };
@@ -438,32 +434,28 @@ impl App {
         w.set_title(&title);
     }
 
-    /// Facteur d'échelle de l'écran (1.0 = normal, 2.0 = HiDPI) pour dimensionner le menu et le panneau.
     fn ui_scale(&self) -> f32 {
         self.window.as_ref().map_or(1.0, |w| w.scale_factor() as f32)
     }
 
-    /// Les lignes du menu : pour chacune, l'action déclenchée et ce qu'on affiche.
     fn menu_rows(&self) -> Vec<(MenuAction, overlay::Row)> {
         use overlay::RowKind::{Action, Field, Switch};
-        // Pendant la saisie on montre ce qui est tapé, sinon le délai actuel
         let delay_text = match &self.delay_edit {
-            Some(typed) => typed.replace('.', ","),
+            Some(typed) => typed.clone(),
             None => seconds_to_text(self.interval),
         };
         vec![
-            menu_row(MenuAction::RandomNow, "Image aléatoire", "", Action, false),
-            menu_row(MenuAction::ToggleSlideshow, "Diaporama", "S", Switch(self.slideshow), true),
-            menu_row(MenuAction::ToggleRandom, "Ordre aléatoire", "R", Switch(self.random), false),
-            menu_row(MenuAction::EditDelay, "Délai", "", Field { text: delay_text, editing: self.delay_edit.is_some() }, false),
-            menu_row(MenuAction::Info, "Infos / prompt", "I", Action, true),
-            menu_row(MenuAction::CopyImage, "Copier l'image", "Ctrl+C", Action, false),
-            menu_row(MenuAction::Fullscreen, "Plein écran", "F", Action, false),
-            menu_row(MenuAction::Quit, "Quitter", "Q", Action, true),
+            menu_row(MenuAction::RandomNow, "Random image", "", Action, false),
+            menu_row(MenuAction::ToggleSlideshow, "Slideshow", "S", Switch(self.slideshow), true),
+            menu_row(MenuAction::ToggleRandom, "Random order", "R", Switch(self.random), false),
+            menu_row(MenuAction::EditDelay, "Interval", "", Field { text: delay_text, editing: self.delay_edit.is_some() }, false),
+            menu_row(MenuAction::Info, "Info / prompt", "I", Action, true),
+            menu_row(MenuAction::CopyImage, "Copy image", "Ctrl+C", Action, false),
+            menu_row(MenuAction::Fullscreen, "Fullscreen", "F", Action, false),
+            menu_row(MenuAction::Quit, "Quit", "Q", Action, true),
         ]
     }
 
-    /// Position du menu ouvert, avec les actions et les lignes à afficher (None si le menu est fermé).
     fn menu_layout(&self) -> Option<(overlay::MenuLayout, Vec<MenuAction>, Vec<overlay::Row>)> {
         let anchor = self.menu?;
         let (actions, rows): (Vec<MenuAction>, Vec<overlay::Row>) = self.menu_rows().into_iter().unzip();
@@ -471,7 +463,6 @@ impl App {
         Some((layout, actions, rows))
     }
 
-    /// Ferme le menu (et annule une saisie de délai non validée).
     fn hide_menu(&mut self) {
         self.menu = None;
         self.menu_hover = None;
@@ -479,9 +470,7 @@ impl App {
         self.redraw();
     }
 
-    /// Clic gauche pendant que le menu est ouvert.
     fn menu_click(&mut self, el: &ActiveEventLoop) {
-        // Un clic valide d'abord une saisie de délai en cours
         if self.delay_edit.is_some() {
             self.commit_delay();
         }
@@ -490,15 +479,15 @@ impl App {
         match layout.hit(x, y) {
             Some(i) => {
                 let action = actions[i];
-                // Les interrupteurs et le délai laissent le menu ouvert, pour enchaîner plusieurs réglages
+                // Keep menu open for toggles and interval editing so multiple settings can be adjusted at once
                 let stays_open = matches!(action, MenuAction::ToggleSlideshow | MenuAction::ToggleRandom | MenuAction::EditDelay);
                 if !stays_open {
                     self.hide_menu();
                 }
                 self.run_action(action, el);
             }
-            None if layout.rect.contains(x, y) => {} // clic sur le cadre ou un séparateur : on ne fait rien
-            None => self.hide_menu(),                // clic en dehors du menu : on le ferme
+            None if layout.rect.contains(x, y) => {}
+            None => self.hide_menu(),
         }
         self.redraw();
     }
@@ -519,7 +508,6 @@ impl App {
         }
     }
 
-    /// Une touche pressée pendant la saisie du délai : chiffres, virgule, Retour arrière, Entrée, Échap.
     fn edit_delay_key(&mut self, event: &KeyEvent) {
         match &event.logical_key {
             Key::Named(NamedKey::Enter) => self.commit_delay(),
@@ -527,7 +515,7 @@ impl App {
             Key::Named(NamedKey::Backspace) => {
                 if let Some(text) = self.delay_edit.as_mut() {
                     if self.delay_fresh {
-                        text.clear(); // 1re touche sur une valeur « sélectionnée » : on efface tout
+                        text.clear();
                     } else {
                         text.pop();
                     }
@@ -535,8 +523,7 @@ impl App {
                 self.delay_fresh = false;
             }
             other => {
-                // Chiffres : on lit la touche physique (sur AZERTY, pas besoin d'appuyer sur Maj).
-                // Virgule / point : on lit le caractère tapé.
+                // Check physical key first so top-row digits work without Shift on AZERTY layouts
                 let from_key = match event.physical_key {
                     PhysicalKey::Code(code) => digit_of(code),
                     _ => None,
@@ -560,11 +547,11 @@ impl App {
     fn type_into_delay(&mut self, ch: char) {
         let Some(text) = self.delay_edit.as_mut() else { return };
         if self.delay_fresh {
-            text.clear(); // la 1re frappe remplace l'ancienne valeur
+            text.clear();
             self.delay_fresh = false;
         }
         if ch == '.' && (text.contains('.') || text.len() >= 5) {
-            return; // une seule virgule
+            return;
         }
         if text.len() >= 6 {
             return;
@@ -575,7 +562,6 @@ impl App {
         text.push(ch);
     }
 
-    /// Valide la saisie : le délai doit être entre 0,5 et 3600 secondes.
     fn commit_delay(&mut self) {
         let Some(text) = self.delay_edit.take() else { return };
         match text.parse::<f32>() {
@@ -584,7 +570,7 @@ impl App {
                 self.reset_timer();
                 self.update_title();
             }
-            _ => self.set_status("Délai invalide (entre 0,5 et 3600 s)".to_string()),
+            _ => self.set_status("Invalid interval (must be between 0.5 and 3600 s)".to_string()),
         }
         self.redraw();
     }
@@ -600,7 +586,6 @@ impl App {
         self.redraw();
     }
 
-    /// Reconstruit le texte du panneau d'info (nom, taille, métadonnées PNG) pour l'image courante.
     fn refresh_info(&mut self) {
         if !self.info {
             return;
@@ -619,7 +604,7 @@ impl App {
         let mut lines = vec![name, head, self.dir.display().to_string(), String::new()];
         let desc = meta::describe(&meta::png_text(&path));
         if desc.is_empty() {
-            lines.push("(aucune metadonnee texte - PNG uniquement)".to_string());
+            lines.push("(no text metadata - PNG only)".to_string());
         } else {
             lines.extend(desc);
         }
@@ -628,42 +613,42 @@ impl App {
 
     fn spawn_clip(&mut self, job: Job, ok: &'static str) {
         let proxy = self.proxy.clone();
-        self.set_status("copie...".to_string());
+        self.set_status("copying...".to_string());
         std::thread::spawn(move || {
             let msg = match clip::perform(job) {
                 Ok(()) => ok.to_string(),
-                Err(e) => format!("copie impossible : {e}"),
+                Err(e) => format!("copy failed: {e}"),
             };
             let _ = proxy.send_event(UserEvent::Status(msg));
         });
     }
 
-    /// Ctrl+C : l'image dans le presse-papier (PNG tel quel, sinon réencodée en PNG).
+    /// Ctrl+C: copies the image to the clipboard (raw PNG if already PNG, otherwise PNG-encoded).
     fn copy_image(&mut self) {
         let path = self.current().to_path_buf();
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
-            return self.spawn_clip(Job::PngFile(path), "image copiee");
+            return self.spawn_clip(Job::PngFile(path), "image copied");
         }
         let job = match (&self.shown, self.loading) {
             (Some(img), false) => Job::Rgba { w: img.width() as u32, h: img.height() as u32, px: img.base.px.clone() },
-            _ => return self.set_status("image pas encore chargee".to_string()),
+            _ => return self.set_status("image not loaded yet".to_string()),
         };
-        self.spawn_clip(job, "image copiee");
+        self.spawn_clip(job, "image copied");
     }
 
-    /// Ctrl+Maj+C : le chemin complet du fichier.
+    /// Ctrl+Shift+C: copies the full file path.
     fn copy_path(&mut self) {
         let p = self.current().display().to_string();
-        self.spawn_clip(Job::Text(p), "chemin copie");
+        self.spawn_clip(Job::Text(p), "path copied");
     }
 
-    /// M : le texte des métadonnées (prompt, seed...) en entier.
+    /// M: copies all extracted metadata text (prompt, seed, etc.).
     fn copy_meta(&mut self) {
         let desc = meta::describe(&meta::png_text(self.current()));
         if desc.is_empty() {
-            return self.set_status("pas de metadonnees a copier".to_string());
+            return self.set_status("no metadata to copy".to_string());
         }
-        self.spawn_clip(Job::Text(desc.join("\n")), "metadonnees copiees");
+        self.spawn_clip(Job::Text(desc.join("\n")), "metadata copied");
     }
 
     fn redraw(&self) {
@@ -735,18 +720,15 @@ impl App {
     }
 }
 
-/// « 5 » ou « 1,5 » : un délai en secondes tel qu'on l'affiche (virgule française).
 fn seconds_to_text(secs: f32) -> String {
-    secs.to_string().replace('.', ",")
+    secs.to_string()
 }
 
-/// Construit une ligne du menu.
 fn menu_row(action: MenuAction, label: &str, hint: &str, kind: overlay::RowKind, separator_above: bool) -> (MenuAction, overlay::Row) {
     let row = overlay::Row { label: label.to_string(), hint: hint.to_string(), kind, separator_above };
     (action, row)
 }
 
-/// Le chiffre correspondant à une touche (rangée du haut ou pavé numérique), sans tenir compte de Maj.
 fn digit_of(code: KeyCode) -> Option<char> {
     let ch = match code {
         KeyCode::Digit0 | KeyCode::Numpad0 => '0',
@@ -767,9 +749,9 @@ fn digit_of(code: KeyCode) -> Option<char> {
 
 fn human_size(n: u64) -> String {
     if n >= 1 << 20 {
-        format!("{:.1} Mo", n as f64 / (1u64 << 20) as f64)
+        format!("{:.1} MB", n as f64 / (1u64 << 20) as f64)
     } else {
-        format!("{} Ko", n / 1024 + 1)
+        format!("{} KB", n / 1024 + 1)
     }
 }
 
@@ -786,7 +768,8 @@ impl ApplicationHandler<UserEvent> for App {
             .with_title("Cachy Viewer")
             .with_inner_size(LogicalSize::new(1000.0, 700.0))
             .with_min_inner_size(LogicalSize::new(200.0, 150.0))
-            .with_visible(false); // affichée dès que la 1re image est prête : pas de flash noir
+            // Keep hidden until the first image is decoded to avoid a black flash
+            .with_visible(false);
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             use winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
@@ -796,12 +779,12 @@ impl ApplicationHandler<UserEvent> for App {
         let window = match el.create_window(attrs) {
             Ok(w) => Rc::new(w),
             Err(e) => {
-                eprintln!("Impossible de créer la fenêtre : {e}");
+                eprintln!("Failed to create window: {e}");
                 exit(1);
             }
         };
-        let ctx = softbuffer::Context::new(window.clone()).expect("contexte softbuffer");
-        self.surface = Some(softbuffer::Surface::new(&ctx, window.clone()).expect("surface softbuffer"));
+        let ctx = softbuffer::Context::new(window.clone()).expect("softbuffer context");
+        self.surface = Some(softbuffer::Surface::new(&ctx, window.clone()).expect("softbuffer surface"));
         let s = window.inner_size();
         self.size = (s.width as usize, s.height as usize);
         self.window = Some(window);
@@ -824,7 +807,6 @@ impl ApplicationHandler<UserEvent> for App {
         let mut next: Option<Instant> = None;
         let mut soonest = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
 
-        // message temporaire dans le titre
         if let Some(t) = self.status.as_ref().map(|(_, t)| *t + STATUS_TTL) {
             if now >= t {
                 self.status = None;
@@ -833,7 +815,6 @@ impl ApplicationHandler<UserEvent> for App {
                 soonest(t);
             }
         }
-        // curseur masqué en plein écran après un moment sans bouger
         let fullscreen = win.fullscreen().is_some();
         if fullscreen && !self.cursor_hidden && !self.dragging {
             let at = self.last_move + HIDE_CURSOR_AFTER;
@@ -847,11 +828,11 @@ impl ApplicationHandler<UserEvent> for App {
             win.set_cursor_visible(true);
             self.cursor_hidden = false;
         }
-        // diaporama
         if self.slideshow {
             if now >= self.next_tick {
                 if self.loading {
-                    self.next_tick = now + Duration::from_millis(200); // on attend que l'image courante soit affichée
+                    // Wait until the current image finishes decoding before advancing
+                    self.next_tick = now + Duration::from_millis(200);
                 } else {
                     self.advance_slideshow();
                 }
@@ -893,7 +874,6 @@ impl ApplicationHandler<UserEvent> for App {
                 self.last_move = Instant::now();
                 if self.menu.is_some() {
                     self.cursor = new;
-                    // On ne redessine que si la ligne survolée change
                     let hover = self.menu_layout().and_then(|(layout, _, _)| layout.hit(new.0, new.1));
                     if hover != self.menu_hover {
                         self.menu_hover = hover;
@@ -961,16 +941,16 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if self.delay_edit.is_some() {
-                    self.edit_delay_key(&event); // la saisie du délai capte le clavier
+                    self.edit_delay_key(&event);
                     return;
                 }
                 if self.menu.is_some() {
                     self.hide_menu();
                     if event.logical_key == Key::Named(NamedKey::Escape) {
-                        return; // Échap ferme juste le menu
+                        return;
                     }
                 }
-                // Touches physiques d'abord : 0 et 1 marchent sans Maj sur AZERTY
+                // Check physical keys first so 0 and 1 work without Shift on AZERTY layouts
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match code {
                         KeyCode::Digit0 | KeyCode::Numpad0 => return self.fit(),
@@ -1023,10 +1003,10 @@ impl ApplicationHandler<UserEvent> for App {
     }
 }
 
-const USAGE: &str = "Usage : cachy-viewer [options] <image | dossier>
-  -s, --slideshow        démarre directement en diaporama
-  -i, --interval SECS    délai entre deux images (défaut 5, min 0.5)
-  -r, --random           ordre aléatoire pour le diaporama";
+const USAGE: &str = "Usage: cachy-viewer [options] <image | directory>
+  -s, --slideshow        start directly in slideshow mode
+  -i, --interval SECS    delay between images (default: 5, min: 0.5)
+  -r, --random           use random order for slideshow";
 
 fn parse_args() -> (PathBuf, Options) {
     let mut opts = Options { slideshow: false, interval: 5.0, random: false };
@@ -1041,7 +1021,7 @@ fn parse_args() -> (PathBuf, Options) {
                 match v {
                     Some(v) if v.is_finite() => opts.interval = v.max(0.5),
                     _ => {
-                        eprintln!("--interval attend un nombre de secondes\n{USAGE}");
+                        eprintln!("--interval expects a number of seconds\n{USAGE}");
                         exit(2);
                     }
                 }
@@ -1051,7 +1031,7 @@ fn parse_args() -> (PathBuf, Options) {
                 exit(0);
             }
             s if s.starts_with('-') && s.len() > 1 => {
-                eprintln!("Option inconnue : {s}\n{USAGE}");
+                eprintln!("Unknown option: {s}\n{USAGE}");
                 exit(2);
             }
             _ => path = Some(PathBuf::from(a)),
@@ -1071,12 +1051,12 @@ fn main() {
     let path = match std::fs::canonicalize(&arg) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("Fichier introuvable : {} ({e})", arg.display());
+            eprintln!("File not found: {} ({e})", arg.display());
             exit(1);
         }
     };
 
-    let event_loop = EventLoop::<UserEvent>::with_user_event().build().expect("boucle d'événements");
+    let event_loop = EventLoop::<UserEvent>::with_user_event().build().expect("event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy: EventLoopProxy<UserEvent> = event_loop.create_proxy();
     let loader_proxy = proxy.clone();
@@ -1086,11 +1066,11 @@ fn main() {
 
     let mut app = App::new(loader, proxy, &path, &opts);
     if app.files.is_empty() {
-        eprintln!("Aucune image trouvée pour : {}", path.display());
+        eprintln!("No supported images found for: {}", path.display());
         exit(1);
     }
     if let Err(e) = event_loop.run_app(&mut app) {
-        eprintln!("Erreur : {e}");
+        eprintln!("Error: {e}");
         exit(1);
     }
 }
