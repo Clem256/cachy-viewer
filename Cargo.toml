@@ -15,6 +15,11 @@ softbuffer = "0.4"
 # Décodeurs purs Rust, uniquement les formats utiles (pas de rayon, pas d'encodeurs inutiles)
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "ico", "tiff"] }
 
+# Lecture des métadonnées PNG (prompt / seed des générateurs d'images IA) : déjà compilé via `image`
+png = "0.18"
+# Rendu de texte lissé (menu, panneau d'infos) avec la police Inter embarquée (~45 Ko, licence OFL)
+ab_glyph = "0.2"
+
 [profile.release]
 opt-level = 3
 lto = "fat"
